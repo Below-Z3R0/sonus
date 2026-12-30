@@ -6,3 +6,8 @@
 __pycache__/
 *.pyc
 /sonus-mcp
+
+# Graphify
+/docs/graph/graphify-out/
+/docs/graph/graphify-out-backup-*/
+/docs/graph/.graphify_analysis.json
