@@ -4,12 +4,12 @@ import "sync"
 
 // RTFStats resume la relación entre el tiempo de audio y el de procesamiento.
 type RTFStats struct {
-	Count                 int     `json:"count"`
-	Mean                  float64 `json:"mean"`
-	Min                   float64 `json:"min"`
-	Max                   float64 `json:"max"`
-	Aggregate             float64 `json:"aggregate"`
-	AudioSecondsTotal     float64 `json:"audio_seconds_total"`
+	Count                  int     `json:"count"`
+	Mean                   float64 `json:"mean"`
+	Min                    float64 `json:"min"`
+	Max                    float64 `json:"max"`
+	Aggregate              float64 `json:"aggregate"`
+	AudioSecondsTotal      float64 `json:"audio_seconds_total"`
 	ProcessingSecondsTotal float64 `json:"processing_seconds_total"`
 }
 
@@ -21,12 +21,12 @@ type RTFReport struct {
 
 // rtfAccum acumula los RTF de un conjunto de operaciones.
 type rtfAccum struct {
-	count       int
-	sum         float64
-	min         float64
-	max         float64
-	audio       float64
-	processing  float64
+	count      int
+	sum        float64
+	min        float64
+	max        float64
+	audio      float64
+	processing float64
 }
 
 // add suma una operación al acumulador.

@@ -157,9 +157,9 @@ type fakeQueue struct {
 	capacity int
 }
 
-func (f fakeQueue) QueuedJobs() int   { return f.queued }
-func (f fakeQueue) RunningJobs() int  { return f.running }
-func (f fakeQueue) JobCapacity() int  { return f.capacity }
+func (f fakeQueue) QueuedJobs() int  { return f.queued }
+func (f fakeQueue) RunningJobs() int { return f.running }
+func (f fakeQueue) JobCapacity() int { return f.capacity }
 
 func TestProfundidadDeCola(t *testing.T) {
 	reset(t)
