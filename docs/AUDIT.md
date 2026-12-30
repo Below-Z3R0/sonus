@@ -62,8 +62,10 @@ Revisado en `cmd/`, `internal/` y los tests:
 
 5. **Formato en MCP.** `auris_transcribe` del MCP sólo acepta WAV; el CLI ya convierte MP3/OGG con
    ffmpeg. Mover la conversión a un paquete compartido para que ambos caminos sean iguales.
-6. **Métricas de calidad.** `/v1/metrics` es JSON de contadores. Agregar RTF (tiempo de audio /
-   tiempo real), latencia p50/p95, tamaño de cola y formato Prometheus si se va a monitorear.
+6. **Métricas de calidad.** Hecho: `/v1/metrics` expone latencia p50/p95 por ruta, RTF (tiempo de
+   audio / tiempo de procesamiento) y profundidad de cola de jobs, y `/v1/metrics/prometheus`
+   publica lo mismo en texto Prometheus. Falta: leer esos números con audio real para decidir el
+   punto 3 (pool o límite de cola del motor).
 7. **VAD/energía en Vox.** El troceo por caracteres no detecta pausas naturales; para audiolibros o
    respuestas largas conviene pausa por frase y velocidad por voz.
 8. **`misaki.en` nativo pesa.** `misaki[en]` arrastra torch/spacy; la imagen de `misakid` crece por
