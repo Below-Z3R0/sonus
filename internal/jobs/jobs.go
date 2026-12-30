@@ -111,6 +111,36 @@ func (m *Manager) Get(id string) (Job, bool) {
 	return *j, true
 }
 
+// QueuedJobs devuelve cuántos jobs esperan su turno.
+func (m *Manager) QueuedJobs() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.countLocked(Queued)
+}
+
+// RunningJobs devuelve cuántos jobs se están ejecutando.
+func (m *Manager) RunningJobs() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.countLocked(Running)
+}
+
+// JobCapacity devuelve el tope de jobs retenidos.
+func (m *Manager) JobCapacity() int {
+	return m.max
+}
+
+// countLocked cuenta los jobs en un estado dado.
+func (m *Manager) countLocked(state State) int {
+	n := 0
+	for _, id := range m.order {
+		if j, ok := m.jobs[id]; ok && j.State == state {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *Manager) List() []Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()

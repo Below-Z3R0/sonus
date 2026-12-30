@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/v2/sherpa_onnx"
 
 	"github.com/Below-Z3R0/sonus/internal/auris/catalog"
+	"github.com/Below-Z3R0/sonus/internal/obs"
 )
 
 type Engine struct {
@@ -98,6 +100,10 @@ func (e *Engine) Transcribe(ctx context.Context, path string) (Result, error) {
 		chunkSeconds = 30
 	}
 	chunkSamples := wave.SampleRate * chunkSeconds
+	started := time.Now()
+	defer func() {
+		obs.RecordRTF("asr", obs.AudioSeconds(len(wave.Samples), wave.SampleRate), time.Since(started).Seconds())
+	}()
 	var text, lang string
 	for start := 0; start < len(wave.Samples); start += chunkSamples {
 		if err := ctx.Err(); err != nil {
