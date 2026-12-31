@@ -8,6 +8,17 @@ import (
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/v2/sherpa_onnx"
 )
 
+// windowSize es la ventana que espera el detector de Silero.
+const windowSize = 512
+
+// Segment es un tramo de voz con su posición absoluta en el audio de entrada.
+type Segment struct {
+	// Start es el índice del primer sample del tramo, en samples del audio de entrada.
+	Start int64
+	// Samples son los samples del tramo.
+	Samples []float32
+}
+
 type VAD struct {
 	v *sherpa.VoiceActivityDetector
 }
@@ -39,6 +50,59 @@ func (v *VAD) Speech(samples []float32) bool {
 	}
 	v.v.AcceptWaveform(samples)
 	return v.v.IsSpeech()
+}
+
+// Segments recorta el audio en tramos de voz y devuelve el offset de cada
+// tramo dentro del audio recibido. El detector se reinicia antes de cada
+// llamada, así que los offsets son absolutos respecto de ese audio.
+func (v *VAD) Segments(samples []float32) []Segment {
+	if v == nil || v.v == nil || len(samples) == 0 {
+		return nil
+	}
+	v.v.Reset()
+	// El detector descarta la ventana final incompleta: se rellena con
+	// silencio para que el último tramo no pierda samples del audio real.
+	padded := samples
+	if rem := len(samples) % windowSize; rem != 0 {
+		padded = make([]float32, len(samples)+windowSize-rem)
+		copy(padded, samples)
+	}
+	var out []Segment
+	for i := 0; i < len(padded); i += windowSize {
+		v.v.AcceptWaveform(padded[i : i+windowSize])
+		out = append(out, v.drain()...)
+	}
+	v.v.Flush()
+	out = append(out, v.drain()...)
+	return trimSegments(out, len(samples))
+}
+
+// trimSegments recorta el relleno de silencio del final de los tramos.
+func trimSegments(segs []Segment, limit int) []Segment {
+	for i := range segs {
+		if int(segs[i].Start) >= limit {
+			segs[i].Samples = nil
+			continue
+		}
+		if end := int(segs[i].Start) + len(segs[i].Samples); end > limit {
+			segs[i].Samples = segs[i].Samples[:limit-int(segs[i].Start)]
+		}
+	}
+	return segs
+}
+
+// drain vacía la cola de tramos terminados del detector.
+func (v *VAD) drain() []Segment {
+	var out []Segment
+	for !v.v.IsEmpty() {
+		seg := v.v.Front()
+		if seg == nil {
+			break
+		}
+		out = append(out, Segment{Start: seg.Start, Samples: seg.Samples})
+		v.v.Pop()
+	}
+	return out
 }
 
 func (v *VAD) Close() {
