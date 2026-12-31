@@ -18,12 +18,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Below-Z3R0/sonus/internal/api"
+	"github.com/Below-Z3R0/sonus/internal/audioformat"
 )
 
 type daemon struct {
-	name string
-	base string
-	http *http.Client
+	name  string
+	base  string
+	http  *http.Client
+	paths pathMap
 }
 
 func main() {
@@ -34,9 +36,10 @@ func main() {
 	readOnly := flag.Bool("read-only", false, "disable write tools")
 	flag.Parse()
 
-	vox := &daemon{name: "vox", base: *voxURL, http: &http.Client{Timeout: 2 * time.Minute}}
-	auris := &daemon{name: "auris", base: *aurisURL, http: &http.Client{Timeout: 10 * time.Minute}}
-	stream := &daemon{name: "stream", base: *streamURL, http: &http.Client{Timeout: 10 * time.Second}}
+	paths := newPathMap()
+	vox := &daemon{name: "vox", base: *voxURL, http: &http.Client{Timeout: 2 * time.Minute}, paths: paths}
+	auris := &daemon{name: "auris", base: *aurisURL, http: &http.Client{Timeout: 10 * time.Minute}, paths: paths}
+	stream := &daemon{name: "stream", base: *streamURL, http: &http.Client{Timeout: 10 * time.Second}, paths: paths}
 	srv := newServer(vox, auris, stream, *readOnly)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	mux := http.NewServeMux()
@@ -118,19 +121,28 @@ func voxSpeak(d *daemon) func(context.Context, *mcp.CallToolRequest, speakInput)
 }
 
 type transcribeInput struct {
-	Path string `json:"path" jsonschema:"absolute path to a WAV file on this host"`
+	Path string `json:"path" jsonschema:"absolute path to an audio file (WAV, MP3 or OGG) readable by this process; MP3 and OGG are converted to WAV 16 kHz mono before the upload"`
 }
 
 func aurisTranscribe(d *daemon) func(context.Context, *mcp.CallToolRequest, transcribeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in transcribeInput) (*mcp.CallToolResult, any, error) {
-		f, err := os.Open(in.Path)
+		src, err := d.paths.resolve(in.Path)
+		if err != nil {
+			return errResult(err), nil, nil
+		}
+		wav, cleanup, err := audioformat.Convert(src)
+		if err != nil {
+			return errResult(err), nil, nil
+		}
+		defer cleanup()
+		f, err := os.Open(wav)
 		if err != nil {
 			return errResult(err), nil, nil
 		}
 		defer f.Close()
 		var body bytes.Buffer
 		mw := multipart.NewWriter(&body)
-		part, err := mw.CreateFormFile("audio", filepath.Base(in.Path))
+		part, err := mw.CreateFormFile("audio", filepath.Base(wav))
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -171,7 +183,11 @@ func (d *daemon) get(ctx context.Context, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return d.do(req)
+	raw, err := d.do(req)
+	if err != nil {
+		return nil, err
+	}
+	return d.paths.translateOutput(raw), nil
 }
 
 func (d *daemon) post(ctx context.Context, path, contentType string, body []byte) ([]byte, error) {
