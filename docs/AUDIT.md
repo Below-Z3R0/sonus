@@ -10,7 +10,7 @@ Estado después de conectar Kokoro, Whisper, jobs, MCP y configuración.
 | Descarga con progreso, SHA-256 y disco | sí | sí |
 | RAM guard, preload, unload, `malloc_trim` | sí | sí |
 | Un modelo residente; load/unload sin reiniciar | sí | sí |
-| Texto largo / audio largo | troceo por caracteres | ventanas de 30 s |
+| Texto largo / audio largo | troceo por caracteres | tramos de voz (VAD) o ventanas de 30 s |
 | Idioma | detección por fragmento | Whisper detecta |
 | Jobs en memoria | sí (journal en disco) | sí (journal en disco) |
 | SSE | `/v1/jobs/{id}/events` | igual |
@@ -49,9 +49,11 @@ Revisado en `cmd/`, `internal/` y los tests:
 
 ### Prioridad alta
 
-1. **VAD y solapamiento en ASR.** `streamctl listen` tiene gate de energía en el host y `streamd`
-   puede usar Silero VAD en el servidor (`streamctl vad install`). Auris offline sigue cortando cada
-   30 s sin overlap; para archivos largos conviene VAD + 2–3 s de overlap con deduplicación.
+1. **VAD y solapamiento en ASR.** Hecho: `aurisd` segmenta el audio por voz con Silero VAD
+   (`<models>/vad/silero_vad.onnx`, autodetectado como en `streamd`) y decodifica cada tramo por
+   separado; sin el modelo cae a las ventanas de 30 s de siempre. `streamctl listen` sigue con su
+   gate de energía en el host. Falta: medir WER contra el corte fijo y decidir si los tramos largos
+   necesitan overlap con deduplicación.
 2. **Streaming ASR: calidad.** `streamd` ya acepta PCM16 por WebSocket, usa Silero VAD opcional y
    devuelve parciales con Kroko. Falta ajustar endpoint/overlap y medir WER en español; el corte
    final lo decide `EnableEndpoint`.

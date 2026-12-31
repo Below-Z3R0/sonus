@@ -77,18 +77,20 @@ func (v *VAD) Segments(samples []float32) []Segment {
 	return trimSegments(out, len(samples))
 }
 
-// trimSegments recorta el relleno de silencio del final de los tramos.
+// trimSegments recorta el relleno de silencio del final de los tramos y
+// descarta los que quedaron íntegramente fuera del audio real.
 func trimSegments(segs []Segment, limit int) []Segment {
-	for i := range segs {
-		if int(segs[i].Start) >= limit {
-			segs[i].Samples = nil
+	out := segs[:0]
+	for _, s := range segs {
+		if int(s.Start) >= limit {
 			continue
 		}
-		if end := int(segs[i].Start) + len(segs[i].Samples); end > limit {
-			segs[i].Samples = segs[i].Samples[:limit-int(segs[i].Start)]
+		if end := int(s.Start) + len(s.Samples); end > limit {
+			s.Samples = s.Samples[:limit-int(s.Start)]
 		}
+		out = append(out, s)
 	}
-	return segs
+	return out
 }
 
 // drain vacía la cola de tramos terminados del detector.
