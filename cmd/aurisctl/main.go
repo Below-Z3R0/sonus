@@ -9,11 +9,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/Below-Z3R0/sonus/internal/audioformat"
 	"github.com/Below-Z3R0/sonus/internal/auris/catalog"
 	"github.com/Below-Z3R0/sonus/internal/cliutil"
 	"github.com/Below-Z3R0/sonus/internal/config"
@@ -123,22 +122,9 @@ func configCmd(args []string) error {
 	return cliutil.ConfigCmd(config.FilePath(), args, validate)
 }
 
+// prepareAudio normaliza la entrada a WAV para el daemon y devuelve el cleanup.
 func prepareAudio(path string) (string, func(), error) {
-	if strings.EqualFold(filepath.Ext(path), ".wav") {
-		return path, func() {}, nil
-	}
-	tmp, err := os.CreateTemp("", "auris-*.wav")
-	if err != nil {
-		return "", func() {}, err
-	}
-	name := tmp.Name()
-	tmp.Close()
-	cmd := exec.Command("ffmpeg", "-y", "-i", path, "-ar", "16000", "-ac", "1", "-f", "wav", name)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		os.Remove(name)
-		return "", func() {}, fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
-	}
-	return name, func() { os.Remove(name) }, nil
+	return audioformat.Convert(path)
 }
 
 func transcribeCmd(base string, args []string) error {
