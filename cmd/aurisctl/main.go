@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Below-Z3R0/sonus/internal/auris/catalog"
 	"github.com/Below-Z3R0/sonus/internal/audioformat"
+	"github.com/Below-Z3R0/sonus/internal/auris/catalog"
 	"github.com/Below-Z3R0/sonus/internal/cliutil"
 	"github.com/Below-Z3R0/sonus/internal/config"
 	"github.com/Below-Z3R0/sonus/internal/modeldl"
