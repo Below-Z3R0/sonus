@@ -29,11 +29,11 @@ type rtfAccum struct {
 	processing float64
 }
 
-// add suma una operación al acumulador.
-func (a *rtfAccum) add(audioSeconds, processingSeconds float64) {
+// add suma una operación al acumulador y devuelve si la operación fue válida.
+func (a *rtfAccum) add(audioSeconds, processingSeconds float64) bool {
 	ratio := RTF(audioSeconds, processingSeconds)
 	if ratio <= 0 {
-		return
+		return false
 	}
 	a.count++
 	a.sum += ratio
@@ -45,6 +45,7 @@ func (a *rtfAccum) add(audioSeconds, processingSeconds float64) {
 	}
 	a.audio += audioSeconds
 	a.processing += processingSeconds
+	return true
 }
 
 // merge suma otro acumulador al actual.
@@ -68,16 +69,16 @@ func (a *rtfAccum) merge(other *rtfAccum) {
 func (a *rtfAccum) stats() RTFStats {
 	out := RTFStats{
 		Count:                  a.count,
-		Min:                    a.min,
-		Max:                    a.max,
-		AudioSecondsTotal:      a.audio,
-		ProcessingSecondsTotal: a.processing,
+		Min:                    finiteOrZero(a.min),
+		Max:                    finiteOrZero(a.max),
+		AudioSecondsTotal:      finiteOrZero(a.audio),
+		ProcessingSecondsTotal: finiteOrZero(a.processing),
 	}
 	if a.count > 0 {
-		out.Mean = a.sum / float64(a.count)
+		out.Mean = finiteOrZero(a.sum / float64(a.count))
 	}
 	if a.processing > 0 {
-		out.Aggregate = a.audio / a.processing
+		out.Aggregate = finiteOrZero(a.audio / a.processing)
 	}
 	return out
 }
@@ -100,9 +101,18 @@ func (s *rtfStore) record(kind string, audioSeconds, processingSeconds float64) 
 	acc, ok := s.byKind[kind]
 	if !ok {
 		acc = &rtfAccum{}
-		s.byKind[kind] = acc
 	}
-	acc.add(audioSeconds, processingSeconds)
+	if !acc.add(audioSeconds, processingSeconds) {
+		return
+	}
+	s.byKind[kind] = acc
+}
+
+// reset vacía el registro de RTF sin reemplazar el puntero global.
+func (s *rtfStore) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byKind = map[string]*rtfAccum{}
 }
 
 // snapshot devuelve el RTF global y el RTF por tipo de operación.
@@ -112,6 +122,9 @@ func (s *rtfStore) snapshot() RTFReport {
 	out := RTFReport{ByKind: make(map[string]RTFStats, len(s.byKind))}
 	var all rtfAccum
 	for kind, acc := range s.byKind {
+		if acc.count == 0 {
+			continue
+		}
 		out.ByKind[kind] = acc.stats()
 		all.merge(acc)
 	}
@@ -125,12 +138,21 @@ func RecordRTF(kind string, audioSeconds, processingSeconds float64) {
 	rtf.record(kind, audioSeconds, processingSeconds)
 }
 
-// RTF divide el tiempo de audio por el tiempo de procesamiento.
+// RTF divide el tiempo de audio por el tiempo de procesamiento. Los valores no
+// finitos y los no positivos devuelven 0: NaN e Inf no son JSON válidos y
+// romperían el marshal de todo /v1/metrics.
 func RTF(audioSeconds, processingSeconds float64) float64 {
+	if !isFinite(audioSeconds) || !isFinite(processingSeconds) {
+		return 0
+	}
 	if audioSeconds <= 0 || processingSeconds <= 0 {
 		return 0
 	}
-	return audioSeconds / processingSeconds
+	ratio := audioSeconds / processingSeconds
+	if !isFinite(ratio) {
+		return 0
+	}
+	return ratio
 }
 
 // AudioSeconds convierte una cantidad de samples a segundos de audio.
