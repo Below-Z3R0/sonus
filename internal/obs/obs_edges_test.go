@@ -12,9 +12,9 @@ func resetEdge(t *testing.T) {
 	t.Helper()
 	Default.Requests.Store(0)
 	Default.Errors.Store(0)
-	Default.DurationMS.Store(0)
-	latency = &routes{items: map[string]*window{}}
-	rtf = &rtfStore{byKind: map[string]*rtfAccum{}}
+	Default.DurationMicros.Store(0)
+	latency.reset()
+	rtf.reset()
 	queueSource.Store(nil)
 }
 
@@ -86,7 +86,7 @@ func TestMiddlewareNoPierdeMilisegundosPorRequest(t *testing.T) {
 	if !ok {
 		t.Fatalf("falta la ruta /v1/lenta: %#v", rep.Latency.Routes)
 	}
-	reported := float64(Default.DurationMS.Load()) / requests
+	reported := float64(Default.DurationMicros.Load()) / 1000 / requests
 	if reported < stats.MeanMS*0.9 {
 		t.Fatalf("duration_ms reporta %v ms por request pero la latencia promedio real es %v ms: se perdió la fracción de cada request", reported, stats.MeanMS)
 	}

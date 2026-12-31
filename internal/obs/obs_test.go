@@ -14,9 +14,9 @@ func reset(t *testing.T) {
 	t.Helper()
 	Default.Requests.Store(0)
 	Default.Errors.Store(0)
-	Default.DurationMS.Store(0)
-	latency = &routes{items: map[string]*window{}}
-	rtf = &rtfStore{byKind: map[string]*rtfAccum{}}
+	Default.DurationMicros.Store(0)
+	latency.reset()
+	rtf.reset()
 	queueSource.Store(nil)
 }
 

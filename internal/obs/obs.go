@@ -12,17 +12,20 @@ import (
 )
 
 type Stats struct {
-	Requests   atomic.Uint64
-	Errors     atomic.Uint64
-	DurationMS atomic.Int64
+	Requests atomic.Uint64
+	Errors   atomic.Uint64
+	// DurationMicros acumula la duración de las requests en microsegundos:
+	// truncar cada request a milisegundos enteros perdía la fracción.
+	DurationMicros atomic.Int64
 }
 
 var Default Stats
 
 // State agrupa el estado del registro para publicarlo.
 type State struct {
-	Requests   uint64
-	Errors     uint64
+	Requests uint64
+	Errors   uint64
+	// DurationMS es la duración acumulada en milisegundos.
 	DurationMS int64
 	Latency    LatencyReport
 	RTF        RTFReport
@@ -34,13 +37,17 @@ func Middleware(next http.Handler) http.Handler {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		Default.Requests.Add(1)
+		finished := false
+		defer func() {
+			elapsed := time.Since(start)
+			Default.DurationMicros.Add(elapsed.Microseconds())
+			if !finished || rec.status >= http.StatusBadRequest {
+				Default.Errors.Add(1)
+			}
+			latency.record(routeLabel(r), float64(elapsed.Microseconds())/1000)
+		}()
 		next.ServeHTTP(rec, r)
-		elapsed := time.Since(start)
-		Default.DurationMS.Add(elapsed.Milliseconds())
-		if rec.status >= http.StatusBadRequest {
-			Default.Errors.Add(1)
-		}
-		latency.record(routeLabel(r), float64(elapsed.Microseconds())/1000)
+		finished = true
 	})
 }
 
@@ -49,7 +56,7 @@ func Current() State {
 	return State{
 		Requests:   Default.Requests.Load(),
 		Errors:     Default.Errors.Load(),
-		DurationMS: Default.DurationMS.Load(),
+		DurationMS: Default.DurationMicros.Load() / 1000,
 		Latency:    latency.snapshot(),
 		RTF:        rtf.snapshot(),
 		Jobs:       queueSnapshot(),
@@ -70,11 +77,15 @@ func Snapshot() map[string]any {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status      int
+	wroteHeader bool
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
-	r.status = status
+	if !r.wroteHeader {
+		r.wroteHeader = true
+		r.status = status
+	}
 	r.ResponseWriter.WriteHeader(status)
 }
 
@@ -84,7 +95,7 @@ func (r *statusRecorder) Flush() {
 	}
 }
 
-func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+func (r *statusRecorder) Hijack() (conn net.Conn, buf *bufio.ReadWriter, err error) {
 	h, ok := r.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, errors.New("hijacking no soportado")
