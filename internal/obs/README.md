@@ -25,7 +25,9 @@ Documentos relacionados: `bugs.md` (riesgos conocidos) y `tests.md` (qué prueba
 - **Entrada:** cada request que atraviesa `obs.Middleware`.
 - **Salida:** `latency.routes[<patrón del mux>]` con `count`, `p50_ms`, `p95_ms`, `max_ms` y
   `mean_ms`. El patrón es el del mux (`/v1/speech`, `/v1/jobs/{id}`), no el path crudo.
-- **Errores:** ninguno; las requests sin patrón se agrupan en la ruta `unmatched`.
+- **Errores:** ninguno; las requests sin patrón se agrupan en la ruta `unmatched`. Las duraciones no
+  finitas o negativas se descartan: NaN e Inf no son JSON válidos y romperían el marshal de todo
+  `/v1/metrics`.
 
 ### RTF
 
@@ -33,13 +35,15 @@ Documentos relacionados: `bugs.md` (riesgos conocidos) y `tests.md` (qué prueba
   los que saben cuánto audio procesaron y cuánto tardaron.
 - **Salida:** `rtf.overall` y `rtf.by_kind[<tts|asr>]` con `count`, `mean`, `min`, `max`,
   `aggregate`, `audio_seconds_total` y `processing_seconds_total`.
-- **Errores:** ninguno; una operación con audio o procesamiento no positivo se ignora.
+- **Errores:** ninguno; una operación con audio o procesamiento no positivo o no finito se ignora, y
+  un tipo sin operaciones no aparece en `by_kind`.
 
 ### Profundidad de cola
 
 - **Entrada:** la fuente registrada con `SetQueueSource`.
 - **Salida:** `jobs` con `depth` (jobs no terminados), `queued`, `running` y `capacity`.
-- **Errores:** sin fuente registrada devuelve ceros en vez de fallar.
+- **Errores:** sin fuente registrada devuelve ceros en vez de fallar. `SetQueueSource(nil)`
+  desregistra la fuente anterior; una fuente con nil tipado se lee como fuente ausente.
 
 ### Prometheus
 
@@ -70,11 +74,12 @@ func Prometheus() string
 
 | Archivo | Líneas | Qué hace | Expone | Depende de |
 |---|---|---|---|---|
-| `obs.go` | 93 | Contadores globales, middleware HTTP y estado agregado | `Stats`, `Default`, `State`, `Middleware`, `Current`, `Snapshot` | — |
-| `latency.go` | 123 | Ventana deslizante por ruta y percentiles nearest-rank | `LatencyStats`, `LatencyReport`, `LatencyWindowSize` | — |
-| `rtf.go` | 142 | Acumulación de RTF global y por tipo de operación | `RTFStats`, `RTFReport`, `RecordRTF`, `RTF`, `AudioSeconds` | — |
-| `queue.go` | 49 | Puerto de profundidad de cola y su lectura | `QueueStats`, `QueueSource`, `SetQueueSource` | — |
+| `obs.go` | 104 | Contadores globales, middleware HTTP y estado agregado | `Stats`, `Default`, `State`, `Middleware`, `Current`, `Snapshot` | — |
+| `latency.go` | 140 | Ventana deslizante por ruta y percentiles nearest-rank | `LatencyStats`, `LatencyReport`, `LatencyWindowSize` | — |
+| `rtf.go` | 164 | Acumulación de RTF global y por tipo de operación | `RTFStats`, `RTFReport`, `RecordRTF`, `RTF`, `AudioSeconds` | — |
+| `queue.go` | 70 | Puerto de profundidad de cola y su lectura | `QueueStats`, `QueueSource`, `SetQueueSource` | — |
 | `prometheus.go` | 81 | Render del estado en texto Prometheus | `Prometheus` | — |
+| `finite.go` | 18 | Guardas de valores finitos para el JSON | — | — |
 
 ## Decisiones
 
@@ -86,6 +91,18 @@ func Prometheus() string
 - **Alternativa descartada:** histograma de bordes fijos (más barato, pero el p95 sale redondeado) y
   reservoir aleatorio (barato, pero no reproducible para testear).
 - **Costo:** 256 muestras por ruta en memoria; los percentiles no son históricos, son de la ventana.
+  `count`, `max_ms` y `mean_ms` sí son históricos: describen todas las requests de la ruta.
+
+### Los valores no finitos no se publican
+
+- **Por qué:** NaN e Inf no son JSON válidos, así que `encoding/json` falla al marsharlos y un solo
+  valor así rompe el `/v1/metrics` entero, no sólo una métrica. Por eso las guardas están en la
+  entrada (la duración, el audio y el procesamiento se descartan si no son finitos) y no sólo en la
+  salida.
+- **Alternativa descartada:** sanear sólo al publicar, que deja el valor corrupto acumulado en el
+  registro y vuelve a contaminar cada snapshot posterior.
+- **Costo:** un NaN entrante se pierde en silencio en vez de verse como métrica rare; se ve en los
+  logs del motor, no en `/v1/metrics`.
 
 ### La ruta es el patrón del mux, no el path crudo
 
