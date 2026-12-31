@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Below-Z3R0/sonus/internal/cliutil"
 	"github.com/Below-Z3R0/sonus/internal/wer"
 )
 
@@ -77,8 +78,20 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "werbench version|run <dir> [--backend auris|stream|both] [--url URL] [--auris-url URL] [--stream-url URL] [--limit N] [--timeout DUR] [--json FILE]")
 }
 
-// runCmd orchestra la corrida: carga el corpus, transcribe y reporta.
-func runCmd(args []string) error {
+// runOpts son las opciones de la corrida, ya parseadas.
+type runOpts struct {
+	dir       string
+	backend   string
+	aurisURL  string
+	streamURL string
+	limit     int
+	timeout   time.Duration
+	jsonOut   string
+}
+
+// parseRunArgs parsea los argumentos de "werbench run".
+func parseRunArgs(args []string) (runOpts, error) {
+	var opts runOpts
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	backend := fs.String("backend", "stream", "auris|stream|both")
 	aurisURL := fs.String("auris-url", envOr("SONUS_ASR_URL", "http://127.0.0.1:9101"), "aurisd base URL")
@@ -87,35 +100,61 @@ func runCmd(args []string) error {
 	timeout := fs.Duration("timeout", 2*time.Minute, "timeout por par")
 	jsonOut := fs.String("json", "", "archivo JSON con el detalle por par")
 	fs.Usage = usage
-	if err := fs.Parse(args); err != nil {
+	// SplitFlags separa flags de posicionales: el flag package corta en el primero.
+	flags, positional := cliutil.SplitFlags(args, map[string]bool{
+		"--backend": true, "-backend": true,
+		"--auris-url": true, "-auris-url": true,
+		"--stream-url": true, "-stream-url": true,
+		"--limit": true, "-limit": true,
+		"--timeout": true, "-timeout": true,
+		"--json": true, "-json": true,
+	})
+	if err := fs.Parse(flags); err != nil {
+		return opts, err
+	}
+	if len(positional) != 1 {
+		return opts, fmt.Errorf("uso: werbench run <dir> [flags]")
+	}
+	opts = runOpts{
+		dir:       positional[0],
+		backend:   *backend,
+		aurisURL:  *aurisURL,
+		streamURL: *streamURL,
+		limit:     *limit,
+		timeout:   *timeout,
+		jsonOut:   *jsonOut,
+	}
+	return opts, nil
+}
+
+// runCmd orchestra la corrida: carga el corpus, transcribe y reporta.
+func runCmd(args []string) error {
+	opts, err := parseRunArgs(args)
+	if err != nil {
 		return err
 	}
-	rest := fs.Args()
-	if len(rest) != 1 {
-		return fmt.Errorf("uso: werbench run <dir> [flags]")
-	}
-	dir := rest[0]
+	dir := opts.dir
 
 	pairs, err := loadCorpus(dir)
 	if err != nil {
 		return err
 	}
-	if *limit > 0 && *limit < len(pairs) {
-		pairs = pairs[:*limit]
+	if opts.limit > 0 && opts.limit < len(pairs) {
+		pairs = pairs[:opts.limit]
 	}
 	if len(pairs) == 0 {
 		return fmt.Errorf("el corpus %s no tiene pares", dir)
 	}
 
-	backends, err := resolveBackends(*backend, *aurisURL, *streamURL)
+	backends, err := resolveBackends(opts.backend, opts.aurisURL, opts.streamURL)
 	if err != nil {
 		return err
 	}
 	for _, b := range backends {
-		rep := bench(b.name, b.client, pairs, *timeout)
+		rep := bench(b.name, b.client, pairs, opts.timeout)
 		printReport(os.Stdout, rep)
-		if *jsonOut != "" {
-			if err := writeJSON(*jsonOut, rep); err != nil {
+		if opts.jsonOut != "" {
+			if err := writeJSON(opts.jsonOut, rep); err != nil {
 				return err
 			}
 		}

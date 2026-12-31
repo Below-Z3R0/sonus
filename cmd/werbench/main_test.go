@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Below-Z3R0/sonus/internal/wer"
 )
@@ -227,5 +228,33 @@ func TestWERScoreMatchesPackage(t *testing.T) {
 	st := wer.Compare("Hola, esto es una", "hola esto es una prueba")
 	if st.Insertions != 1 {
 		t.Fatalf("insertions = %d, want 1", st.Insertions)
+	}
+}
+
+func TestParseRunArgsAcceptsFlagsAfterPositional(t *testing.T) {
+	opts, err := parseRunArgs([]string{"/corpus", "--backend", "both", "--limit", "7", "--timeout", "30s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.dir != "/corpus" {
+		t.Fatalf("dir = %q, want /corpus", opts.dir)
+	}
+	if opts.backend != "both" {
+		t.Fatalf("backend = %q, want both", opts.backend)
+	}
+	if opts.limit != 7 {
+		t.Fatalf("limit = %d, want 7", opts.limit)
+	}
+	if opts.timeout != 30*time.Second {
+		t.Fatalf("timeout = %v, want 30s", opts.timeout)
+	}
+}
+
+func TestParseRunArgsRequiresOnePositional(t *testing.T) {
+	if _, err := parseRunArgs([]string{}); err == nil {
+		t.Fatal("esperaba error sin directorio")
+	}
+	if _, err := parseRunArgs([]string{"/a", "/b"}); err == nil {
+		t.Fatal("esperaba error con dos directorios")
 	}
 }
