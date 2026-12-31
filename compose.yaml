@@ -25,6 +25,12 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:9201:9201"
+    volumes:
+      - ${SONUS_HOME:-${HOME}/Services/sonus}/output:/output
+      - ${SONUS_MEDIA:-${HOME}/Media}:/media:ro
+    environment:
+      SONUS_MCP_MEDIA_HOST: ${SONUS_MEDIA:-${HOME}/Media}
+      SONUS_MCP_OUTPUT_HOST: ${SONUS_HOME:-${HOME}/Services/sonus}/output
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9201/healthz"]
       interval: 30s
@@ -87,6 +93,7 @@ services:
     environment:
       SONUS_MODELS_DIR: /models
       SONUS_DATA_DIR: /data
+      SONUS_OUTPUT: /output
       SONUS_PHONEMIZER_URL: http://misakid:9200
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9102/healthz"]
