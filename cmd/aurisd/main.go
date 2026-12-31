@@ -20,7 +20,27 @@ import (
 	"github.com/Below-Z3R0/sonus/internal/modeldl"
 	"github.com/Below-Z3R0/sonus/internal/obs"
 	"github.com/Below-Z3R0/sonus/internal/runtime"
+	"github.com/Below-Z3R0/sonus/internal/vad"
 )
+
+// segmentSource es la parte del adapter internal/vad que usa la composición.
+type segmentSource interface {
+	Segments(samples []float32) []vad.Segment
+}
+
+// vadSegmenter adapta el detector de voz al puerto de segmentación del motor.
+type vadSegmenter struct {
+	det segmentSource
+}
+
+func (s vadSegmenter) Segments(samples []float32) []aurisengine.Segment {
+	segs := s.det.Segments(samples)
+	out := make([]aurisengine.Segment, 0, len(segs))
+	for _, seg := range segs {
+		out = append(out, aurisengine.Segment{Start: seg.Start, Samples: seg.Samples})
+	}
+	return out
+}
 
 func saveUpload(w http.ResponseWriter, r *http.Request, dir string) (string, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<20)
@@ -58,6 +78,7 @@ const version = "0.1.0"
 func main() {
 	addr := flag.String("addr", "0.0.0.0:9101", "listen address")
 	preload := flag.Bool("preload", false, "load the default model at startup")
+	vadModel := flag.String("vad-model", "", "Silero VAD model path; empty disables")
 	flag.Parse()
 
 	cfg, err := config.Load(config.FilePath())
@@ -70,6 +91,26 @@ func main() {
 	}
 
 	eng := aurisengine.New(cfg.Paths.Models)
+	vadPath := ""
+	if *vadModel == "" {
+		*vadModel = os.Getenv("SONUS_VAD_MODEL")
+	}
+	if *vadModel == "" && model.Profile.VADModel != "" {
+		candidate := filepath.Join(cfg.Paths.Models, "vad", model.Profile.VADModel)
+		if _, err := os.Stat(candidate); err == nil {
+			*vadModel = candidate
+		}
+	}
+	if *vadModel != "" {
+		det, err := vad.Open(*vadModel)
+		if err != nil {
+			log.Printf("VAD: %v", err)
+		} else {
+			defer det.Close()
+			eng.SetSegmenter(vadSegmenter{det})
+			vadPath = *vadModel
+		}
+	}
 	mgr := runtime.New("auris", version, model.ID, func(id string) error {
 		if st := modeldl.Status(cfg.Paths.Models, id); st.State != "ready" {
 			return fmt.Errorf("%s no está instalado", id)
@@ -93,6 +134,7 @@ func main() {
 		return map[string]any{
 			"service": "auris", "status": st,
 			"model_dir": cfg.Paths.Models, "free_mb": free >> 20, "available_ram_mb": ram,
+			"vad_model": vadPath,
 		}
 	})
 	mux.HandleFunc("/v1/jobs/retry", func(w http.ResponseWriter, r *http.Request) {

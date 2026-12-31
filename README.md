@@ -139,7 +139,10 @@ aurisctl jobs wait <job_id>
 ```
 
 La entrada puede ser WAV, MP3 u OGG: `aurisctl` convierte a WAV mono 16 kHz con ffmpeg antes de
-subirlo. El servidor parte audios de más de 30 segundos en bloques y devuelve `{text, lang}`.
+subirlo. El servidor devuelve `{text, lang}`. Si encuentra el modelo Silero VAD en
+`<models>/vad/silero_vad.onnx`, corta el audio por voz y transcribe cada tramo por separado; sin
+ese archivo sigue cortando en bloques de 30 segundos. El detector se puede forzar con
+`aurisd --vad-model RUTA` o la variable `SONUS_VAD_MODEL`.
 
 ## Diagnóstico y métricas
 
