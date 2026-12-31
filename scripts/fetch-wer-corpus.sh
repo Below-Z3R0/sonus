@@ -128,6 +128,10 @@ parquet = os.environ["WER_PARQUET"]
 
 audio_dir = os.path.join(dest, "audio")
 os.makedirs(audio_dir, exist_ok=True)
+# El manifiesto se reescribe entero: los audios viejos sobrantes se van.
+for stale in os.listdir(audio_dir):
+    if stale.endswith(".wav"):
+        os.remove(os.path.join(audio_dir, stale))
 
 
 def wav_samples(raw):
@@ -179,17 +183,29 @@ print(f"parquet: {len(rows)} filas (lang_id={lang_id}, split={split})")
 manifest = os.path.join(dest, "transcripts.tsv")
 written = 0
 skipped = 0
+seen = set()
 with open(manifest, "w", encoding="utf-8") as out:
     out.write(f"# FLEURS {lang_id}/{split}: id<TAB>raw_transcription\n")
     for row in rows:
         if limit and written >= limit:
             break
-        pair_id = str(row["id"])
         reference = (row.get("raw_transcription") or "").replace("\t", " ").replace("\n", " ").strip()
         if not reference:
             skipped += 1
             continue
-        raw = row["audio"]["bytes"]
+        audio = row["audio"]
+        raw = audio["bytes"]
+        if not raw:
+            skipped += 1
+            continue
+        # La columna id de FLEURS se repite: varios hablantes leen la misma frase.
+        # El nombre del archivo de audio es lo unico unico de cada par.
+        stem = os.path.splitext(os.path.basename(audio["path"]))[0]
+        pair_id = f"{row['id']}-{stem}"
+        if pair_id in seen:
+            skipped += 1
+            continue
+        seen.add(pair_id)
         samples, rate, channels = wav_samples(raw)
         if channels != 1 or rate != 16000:
             skipped += 1
