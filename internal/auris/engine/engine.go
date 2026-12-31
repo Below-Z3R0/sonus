@@ -14,11 +14,37 @@ import (
 	"github.com/Below-Z3R0/sonus/internal/auris/catalog"
 )
 
+// vadSampleRate es la frecuencia a la que trabaja el detector de voz.
+const vadSampleRate = 16000
+
+// Segment es un tramo de voz con su posición absoluta en el audio de entrada.
+type Segment struct {
+	// Start es el índice del primer sample del tramo, en samples del audio.
+	Start int64
+	// Samples son los samples del tramo.
+	Samples []float32
+}
+
+// Segmenter separa el audio en tramos de voz. Es el puerto del motor: la
+// implementación con el detector real la inyecta la composición.
+// Segment es un tipo del motor, no del adapter internal/vad: el motor no
+// depende del detector concreto.
+type Segmenter interface {
+	Segments(samples []float32) []Segment
+}
+
+// Decoder decodifica un tramo de audio y devuelve texto e idioma.
+type Decoder interface {
+	Decode(sampleRate int, samples []float32) (text string, lang string)
+}
+
 type Engine struct {
-	root  string
-	mu    sync.Mutex
-	rec   *sherpa.OfflineRecognizer
-	model catalog.Model
+	root      string
+	mu        sync.Mutex
+	rec       *sherpa.OfflineRecognizer
+	decoder   Decoder
+	segmenter Segmenter
+	model     catalog.Model
 }
 
 func New(modelsRoot string) *Engine {
@@ -28,6 +54,14 @@ func New(modelsRoot string) *Engine {
 type Result struct {
 	Text string `json:"text"`
 	Lang string `json:"lang"`
+}
+
+// SetSegmenter inyecta el detector de voz. Sin segmenter el motor corta en
+// ventanas fijas de 30 s.
+func (e *Engine) SetSegmenter(s Segmenter) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.segmenter = s
 }
 
 func (e *Engine) Load(id string) error {
@@ -65,6 +99,7 @@ func (e *Engine) Load(id string) error {
 		sherpa.DeleteOfflineRecognizer(e.rec)
 	}
 	e.rec = rec
+	e.decoder = &sherpaDecoder{rec: rec}
 	e.model = m
 	return nil
 }
@@ -76,14 +111,15 @@ func (e *Engine) Unload() {
 		sherpa.DeleteOfflineRecognizer(e.rec)
 		e.rec = nil
 	}
+	e.decoder = nil
 }
 
-// Transcribe reads a WAV file and returns Whisper's text. Audio longer than
-// the model window is split into chunks; each chunk keeps the same recognizer.
+// Transcribe reads a WAV file and returns Whisper's text. The audio is cut by
+// voice when a VAD model is available, and into fixed windows otherwise.
 func (e *Engine) Transcribe(ctx context.Context, path string) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.rec == nil {
+	if e.decoder == nil {
 		return Result{}, errors.New("modelo no cargado")
 	}
 	if err := ctx.Err(); err != nil {
@@ -93,42 +129,104 @@ func (e *Engine) Transcribe(ctx context.Context, path string) (Result, error) {
 	if wave == nil || len(wave.Samples) == 0 {
 		return Result{}, fmt.Errorf("audio inválido o formato no soportado: %s", filepath.Base(path))
 	}
-	chunkSeconds := e.model.Profile.ChunkSeconds
-	if chunkSeconds <= 0 {
-		chunkSeconds = 30
+	return e.transcribe(ctx, wave.Samples, wave.SampleRate)
+}
+
+// transcribe decodes every chunk of the audio and concatenates the texts.
+func (e *Engine) transcribe(ctx context.Context, samples []float32, sampleRate int) (Result, error) {
+	if e.decoder == nil {
+		return Result{}, errors.New("modelo no cargado")
 	}
-	chunkSamples := wave.SampleRate * chunkSeconds
 	var text, lang string
-	for start := 0; start < len(wave.Samples); start += chunkSamples {
+	for _, chunk := range e.chunks(samples, sampleRate) {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		end := start + chunkSamples
-		if end > len(wave.Samples) {
-			end = len(wave.Samples)
-		}
-		stream := sherpa.NewOfflineStream(e.rec)
-		stream.AcceptWaveform(wave.SampleRate, wave.Samples[start:end])
-		e.rec.Decode(stream)
-		out := stream.GetResult()
-		sherpa.DeleteOfflineStream(stream)
-		if out == nil {
-			continue
-		}
+		out, l := e.decoder.Decode(sampleRate, chunk)
 		if lang == "" {
-			lang = out.Lang
+			lang = l
 		}
-		if out.Text != "" {
+		if out != "" {
 			if text != "" {
 				text += " "
 			}
-			text += out.Text
+			text += out
 		}
 	}
 	if text == "" {
 		return Result{}, errors.New("Whisper no devolvió resultado")
 	}
 	return Result{Text: text, Lang: lang}, nil
+}
+
+// chunks splits the audio to decode: by voice when the VAD model is loaded,
+// in fixed windows of ChunkSeconds otherwise.
+func (e *Engine) chunks(samples []float32, sampleRate int) [][]float32 {
+	window := e.windowSamples(sampleRate)
+	if e.segmenter != nil && e.model.Profile.VADModel != "" && sampleRate == vadSampleRate {
+		if chunks := e.voiceChunks(samples, window); len(chunks) > 0 {
+			return chunks
+		}
+	}
+	return fixedChunks(samples, window)
+}
+
+// voiceChunks cuts the audio into the speech segments reported by the VAD.
+func (e *Engine) voiceChunks(samples []float32, window int) [][]float32 {
+	segments := e.segmenter.Segments(samples)
+	chunks := make([][]float32, 0, len(segments))
+	for _, s := range segments {
+		if len(s.Samples) == 0 {
+			continue
+		}
+		chunks = append(chunks, fixedChunks(s.Samples, window)...)
+	}
+	return chunks
+}
+
+// windowSamples is the size in samples of the Whisper training window.
+func (e *Engine) windowSamples(sampleRate int) int {
+	seconds := e.model.Profile.ChunkSeconds
+	if seconds <= 0 {
+		seconds = 30
+	}
+	return sampleRate * seconds
+}
+
+// fixedChunks cuts the samples into windows of the given size.
+func fixedChunks(samples []float32, window int) [][]float32 {
+	if window <= 0 {
+		window = 16000 * 30
+	}
+	chunks := make([][]float32, 0, len(samples)/window+1)
+	for start := 0; start < len(samples); start += window {
+		end := start + window
+		if end > len(samples) {
+			end = len(samples)
+		}
+		chunks = append(chunks, samples[start:end])
+	}
+	return chunks
+}
+
+// sherpaDecoder decodes chunks with the Whisper recognizer.
+type sherpaDecoder struct {
+	rec *sherpa.OfflineRecognizer
+}
+
+func (d *sherpaDecoder) Decode(sampleRate int, samples []float32) (string, string) {
+	if len(samples) == 0 {
+		return "", ""
+	}
+	stream := sherpa.NewOfflineStream(d.rec)
+	defer sherpa.DeleteOfflineStream(stream)
+	stream.AcceptWaveform(sampleRate, samples)
+	d.rec.Decode(stream)
+	out := stream.GetResult()
+	if out == nil {
+		return "", ""
+	}
+	return out.Text, out.Lang
 }
 
 func findModelDir(root, id string) (string, error) {
