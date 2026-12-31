@@ -31,40 +31,49 @@ type window struct {
 	samples []float64
 	next    int
 	count   int
+	sum     float64
+	max     float64
 }
 
-// add guarda una duración en milisegundos.
+// add guarda una duración en milisegundos. Las duraciones no finitas o
+// negativas se descartan: NaN e Inf no son JSON válidos y envenenarían el
+// percentil y el promedio de la ruta.
 func (w *window) add(ms float64) {
+	if !isFinite(ms) || ms < 0 {
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.count++
+	w.sum += ms
+	if ms > w.max {
+		w.max = ms
+	}
 	if len(w.samples) < LatencyWindowSize {
 		w.samples = append(w.samples, ms)
 	} else {
 		w.samples[w.next] = ms
 		w.next = (w.next + 1) % LatencyWindowSize
 	}
-	w.count++
 }
 
-// stats calcula los percentiles de la ventana.
+// stats calcula el resumen de la ventana. El count, el máximo y el promedio
+// describen todas las requests de la ruta; los percentiles, las últimas 256.
 func (w *window) stats() LatencyStats {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := LatencyStats{Count: w.count}
+	out := LatencyStats{Count: w.count, MaxMS: finiteOrZero(w.max)}
+	if w.count > 0 {
+		out.MeanMS = finiteOrZero(w.sum / float64(w.count))
+	}
 	if len(w.samples) == 0 {
 		return out
 	}
 	sorted := make([]float64, len(w.samples))
 	copy(sorted, w.samples)
 	sort.Float64s(sorted)
-	sum := 0.0
-	for _, v := range sorted {
-		sum += v
-	}
 	out.P50MS = percentile(sorted, 50)
 	out.P95MS = percentile(sorted, 95)
-	out.MaxMS = sorted[len(sorted)-1]
-	out.MeanMS = sum / float64(len(sorted))
 	return out
 }
 
@@ -101,6 +110,14 @@ func (r *routes) record(route string, ms float64) {
 	}
 	r.mu.Unlock()
 	w.add(ms)
+}
+
+// reset vacía el registro de rutas sin reemplazar el puntero global: una
+// request en vuelo lee el global y el cambio de puntero sería una carrera.
+func (r *routes) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.items = map[string]*window{}
 }
 
 // snapshot devuelve los percentiles de cada ruta.
