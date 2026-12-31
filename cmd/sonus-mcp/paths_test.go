@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestPathMapDisabledWithoutHostRoots(t *testing.T) {
 	p := pathMap{mediaMount: "/media", outputMount: "/output"}
@@ -37,15 +41,19 @@ func TestPathMapToHost(t *testing.T) {
 
 func TestPathMapResolve(t *testing.T) {
 	dir := t.TempDir()
+	src := filepath.Join(dir, "a.wav")
+	if err := os.WriteFile(src, []byte("RIFF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	p := pathMap{}
-	got, err := p.resolve(dir + "/a.wav")
+	got, err := p.resolve(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != dir+"/a.wav" {
+	if got != src {
 		t.Fatalf("ruta inesperada: %q", got)
 	}
-	if _, err := p.resolve(dir + "/nope.wav"); err == nil {
+	if _, err := p.resolve(filepath.Join(dir, "nope.wav")); err == nil {
 		t.Fatal("se esperaba un error con un archivo inexistente")
 	}
 }
