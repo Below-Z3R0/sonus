@@ -20,7 +20,11 @@ func TestPrometheusEscapaCaracteresRarosEnLasEtiquetas(t *testing.T) {
 		t.Fatalf("falta %q en:\n%s", want, text)
 	}
 	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "sonus_rtf_ratio") && strings.Count(line, `{`) != 1 {
+		// Las líneas # HELP y # TYPE nombran la métrica pero no llevan label.
+		if strings.HasPrefix(line, "# ") || !strings.Contains(line, "sonus_rtf_ratio") {
+			continue
+		}
+		if strings.Count(line, "{") != 1 || strings.Count(line, "}") != 1 {
 			t.Fatalf("línea con etiqueta rota: %q", line)
 		}
 	}

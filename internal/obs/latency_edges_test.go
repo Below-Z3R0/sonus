@@ -110,7 +110,9 @@ func TestLatenciaCountYPercentilesDescribenDistintasPoblaciones(t *testing.T) {
 	if st.Count != LatencyWindowSize+100 {
 		t.Fatalf("count = %d", st.Count)
 	}
-	if st.P95MS != float64(LatencyWindowSize+100) {
+	// El p95 sale de las últimas 256 muestras (101..356), no de las 356: el
+	// valor 356 es el máximo de la serie, no el percentil 95.
+	if st.P95MS != 344 {
 		t.Fatalf("p95 = %v: los percentiles tienen que salir de las últimas %d muestras", st.P95MS, LatencyWindowSize)
 	}
 }
