@@ -146,12 +146,16 @@ subirlo. El servidor parte audios de más de 30 segundos en bloques y devuelve `
 ```bash
 curl -sS http://127.0.0.1:9102/v1/doctor
 curl -sS http://127.0.0.1:9102/v1/metrics
+curl -sS http://127.0.0.1:9102/v1/metrics/prometheus
 curl -sS http://127.0.0.1:9101/v1/doctor
 curl -sS http://127.0.0.1:9101/v1/metrics
+curl -sS http://127.0.0.1:9101/v1/metrics/prometheus
 ```
 
 `doctor` muestra estado del modelo, espacio libre, RAM disponible y, en Vox, salud de `misakid`.
-`metrics` cuenta requests, errores y duración acumulada.
+`metrics` cuenta requests, errores y duración acumulada, y además mide calidad: latencia p50/p95 por
+ruta, RTF (tiempo de audio sobre tiempo de procesamiento) y profundidad de la cola de jobs.
+`metrics/prometheus` devuelve lo mismo en formato Prometheus.
 
 ## Jobs y MCP
 

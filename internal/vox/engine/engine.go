@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/v2/sherpa_onnx"
 
 	"github.com/Below-Z3R0/sonus/internal/langdetect"
+	"github.com/Below-Z3R0/sonus/internal/obs"
 	"github.com/Below-Z3R0/sonus/internal/phonemizer"
 	"github.com/Below-Z3R0/sonus/internal/vox/catalog"
 )
@@ -113,6 +115,8 @@ func (e *Engine) Stream(ctx context.Context, text, lang, voiceID string, emit fu
 		return errors.New("texto vacío")
 	}
 	var sampleRate int
+	var totalSamples int
+	var processing time.Duration
 	for i, chunk := range chunks {
 		chunkLang := lang
 		if chunkLang == "" || chunkLang == "auto" {
@@ -122,6 +126,7 @@ func (e *Engine) Stream(ctx context.Context, text, lang, voiceID string, emit fu
 		if err != nil {
 			return err
 		}
+		started := time.Now()
 		ph, err := e.phon.Phonemize(ctx, chunk, chunkLang)
 		if err != nil {
 			return err
@@ -131,6 +136,7 @@ func (e *Engine) Stream(ctx context.Context, text, lang, voiceID string, emit fu
 			Speed:             float32(e.model.Profile.Speed),
 			PhonemeCodepoints: [][]int32{ph.Codepoints},
 		}, nil)
+		processing += time.Since(started)
 		if audio == nil || len(audio.Samples) == 0 {
 			return errors.New("Kokoro no generó audio")
 		}
@@ -139,8 +145,11 @@ func (e *Engine) Stream(ctx context.Context, text, lang, voiceID string, emit fu
 		} else if audio.SampleRate != sampleRate {
 			return errors.New("Kokoro cambió el sample rate entre chunks")
 		}
+		totalSamples += len(audio.Samples)
 		if i > 0 {
-			if err := emit(make([]float32, sampleRate/20), sampleRate); err != nil {
+			silence := sampleRate / 20
+			totalSamples += silence
+			if err := emit(make([]float32, silence), sampleRate); err != nil {
 				return err
 			}
 		}
@@ -148,6 +157,7 @@ func (e *Engine) Stream(ctx context.Context, text, lang, voiceID string, emit fu
 			return err
 		}
 	}
+	obs.RecordRTF("tts", obs.AudioSeconds(totalSamples, sampleRate), processing.Seconds())
 	return nil
 }
 
