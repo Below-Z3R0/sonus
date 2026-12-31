@@ -91,6 +91,7 @@ func main() {
 	}
 
 	eng := aurisengine.New(cfg.Paths.Models)
+	vadPath := ""
 	if *vadModel == "" {
 		*vadModel = os.Getenv("SONUS_VAD_MODEL")
 	}
@@ -107,6 +108,7 @@ func main() {
 		} else {
 			defer det.Close()
 			eng.SetSegmenter(vadSegmenter{det})
+			vadPath = *vadModel
 		}
 	}
 	mgr := runtime.New("auris", version, model.ID, func(id string) error {
@@ -132,7 +134,7 @@ func main() {
 		return map[string]any{
 			"service": "auris", "status": st,
 			"model_dir": cfg.Paths.Models, "free_mb": free >> 20, "available_ram_mb": ram,
-			"vad_model": *vadModel,
+			"vad_model": vadPath,
 		}
 	})
 	mux.HandleFunc("/v1/jobs/retry", func(w http.ResponseWriter, r *http.Request) {
