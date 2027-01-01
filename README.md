@@ -209,7 +209,7 @@ repo, y su licencia queda anotada junto al audio.
 
 Los dos backends se comparan con la misma métrica sobre el mismo corpus: `streamd` con Kroko
 (streaming, con Silero VAD del lado del servidor) y `aurisd` con Whisper (offline). El WER medido
-del `kroko-es-64L` sobre 408 frases de español real está en
+del `kroko-es-64L` y del `whisper-small-onnx` sobre el mismo corpus está en
 [`docs/AUDIT.md`](docs/AUDIT.md).
 
 ## Config
