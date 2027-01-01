@@ -9,8 +9,14 @@ Comparte las bases `b3l0w-ort:*` con Argos. Los modelos viven en un volumen, no 
 
 ## Estado
 
-Scaffold funcional con Vox y Auris conectados: `voxd` carga Kokoro ONNX, usa `misakid` como
-frontend de texto y devuelve WAV real; `aurisd` carga Whisper ONNX y transcribe WAV a texto.
+Stack de voz local con cuatro piezas: `voxd` (Kokoro ONNX + `misakid` como frontend de texto),
+`aurisd` (Whisper ONNX offline), `streamd` (Kroko streaming con Silero VAD) y `sonus-mcp` (plano de
+control por MCP). Auris corta el audio por voz cuando está el modelo VAD y en ventanas de 30 s
+cuando no.
+
+La calidad está medida, no supuesta: `werbench` calcula el WER sobre el corpus FLEURS de español
+real y `/v1/metrics` expone RTF, latencia p50/p95 y profundidad de cola. Los números están en
+[`docs/AUDIT.md`](docs/AUDIT.md).
 
 ## Desarrollo
 
@@ -186,6 +192,25 @@ sonus-mcp --addr 127.0.0.1:9201
 Tools: `vox_speak`, `vox_status`, `vox_doctor`, `vox_models`, `vox_jobs`, `vox_job`, `vox_load`,
 `vox_unload`, y los equivalentes `auris_*` y `stream_*`. `--read-only` oculta las tools de escritura.
 Configuración y contrato completo en [`docs/MCP.md`](docs/MCP.md).
+
+## Evaluación de WER
+
+`werbench` transcribe un corpus con transcripción de referencia y calcula la tasa de error de
+palabra, por par y agregada:
+
+```bash
+scripts/fetch-wer-corpus.sh --split validation    # corpus FLEURS es_419, CC BY 4.0
+werbench run ~/Services/sonus/models/wer/fleurs-es_419 --backend both
+```
+
+El corpus es [FLEURS](https://github.com/google-research/fleurs) (`google/fleurs`, config `es_419`),
+el contra el que se reportan los WER por idioma de Whisper. Vive en el volumen de modelos, no en el
+repo, y su licencia queda anotada junto al audio.
+
+Los dos backends se comparan con la misma métrica sobre el mismo corpus: `streamd` con Kroko
+(streaming, con Silero VAD del lado del servidor) y `aurisd` con Whisper (offline). El WER medido
+del `kroko-es-64L` sobre 408 frases de español real está en
+[`docs/AUDIT.md`](docs/AUDIT.md).
 
 ## Config
 
