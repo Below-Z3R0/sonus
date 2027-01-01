@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os/signal"
@@ -29,10 +30,15 @@ func Handler(status func() any, models any) *http.ServeMux {
 	return mux
 }
 
-// RegisterMetrics exposes the counters collected by obs.Middleware.
+// RegisterMetrics exposes the counters collected by obs.Middleware and the
+// same state in Prometheus text format on a separate endpoint.
 func RegisterMetrics(mux *http.ServeMux, snapshot func() map[string]any) {
 	mux.HandleFunc("/v1/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, snapshot())
+	})
+	mux.HandleFunc("/v1/metrics/prometheus", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = io.WriteString(w, obs.Prometheus())
 	})
 }
 

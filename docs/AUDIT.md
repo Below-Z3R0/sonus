@@ -10,7 +10,7 @@ Estado después de conectar Kokoro, Whisper, jobs, MCP y configuración.
 | Descarga con progreso, SHA-256 y disco | sí | sí |
 | RAM guard, preload, unload, `malloc_trim` | sí | sí |
 | Un modelo residente; load/unload sin reiniciar | sí | sí |
-| Texto largo / audio largo | troceo por caracteres | ventanas de 30 s |
+| Texto largo / audio largo | troceo por caracteres | tramos de voz (VAD) o ventanas de 30 s |
 | Idioma | detección por fragmento | Whisper detecta |
 | Jobs en memoria | sí (journal en disco) | sí (journal en disco) |
 | SSE | `/v1/jobs/{id}/events` | igual |
@@ -49,9 +49,11 @@ Revisado en `cmd/`, `internal/` y los tests:
 
 ### Prioridad alta
 
-1. **VAD y solapamiento en ASR.** `streamctl listen` tiene gate de energía en el host y `streamd`
-   puede usar Silero VAD en el servidor (`streamctl vad install`). Auris offline sigue cortando cada
-   30 s sin overlap; para archivos largos conviene VAD + 2–3 s de overlap con deduplicación.
+1. **VAD y solapamiento en ASR.** Hecho: `aurisd` segmenta el audio por voz con Silero VAD
+   (`<models>/vad/silero_vad.onnx`, autodetectado como en `streamd`) y decodifica cada tramo por
+   separado; sin el modelo cae a las ventanas de 30 s de siempre. `streamctl listen` sigue con su
+   gate de energía en el host. Falta: medir WER contra el corte fijo y decidir si los tramos largos
+   necesitan overlap con deduplicación.
 2. **Streaming ASR: calidad.** `streamd` ya acepta PCM16 por WebSocket, usa Silero VAD opcional y
    devuelve parciales con Kroko. Falta ajustar endpoint/overlap y medir WER en español; el corte
    final lo decide `EnableEndpoint`.
@@ -62,8 +64,10 @@ Revisado en `cmd/`, `internal/` y los tests:
 
 5. **Formato en MCP.** `auris_transcribe` del MCP sólo acepta WAV; el CLI ya convierte MP3/OGG con
    ffmpeg. Mover la conversión a un paquete compartido para que ambos caminos sean iguales.
-6. **Métricas de calidad.** `/v1/metrics` es JSON de contadores. Agregar RTF (tiempo de audio /
-   tiempo real), latencia p50/p95, tamaño de cola y formato Prometheus si se va a monitorear.
+6. **Métricas de calidad.** Hecho: `/v1/metrics` expone latencia p50/p95 por ruta, RTF (tiempo de
+   audio / tiempo de procesamiento) y profundidad de cola de jobs, y `/v1/metrics/prometheus`
+   publica lo mismo en texto Prometheus. Falta: leer esos números con audio real para decidir el
+   punto 3 (pool o límite de cola del motor).
 7. **VAD/energía en Vox.** El troceo por caracteres no detecta pausas naturales; para audiolibros o
    respuestas largas conviene pausa por frase y velocidad por voz.
 8. **`misaki.en` nativo pesa.** `misaki[en]` arrastra torch/spacy; la imagen de `misakid` crece por
@@ -104,6 +108,65 @@ Medición inicial con el fixture `testdata/stream-es.wav`:
   `T=269`/`decode_chunk_len=256`; el 64L espera `[N,141,80]`. La documentación de audio.cpp confirma
   los dos layouts públicos (`141/128` y `269/256`). El runtime Go actual no adapta el chunk a 269,
   así que el 128L no es usable con esta versión de sherpa; no se cambia el default.
+
+### WER medido sobre FLEURS español
+
+El fixture de arriba no alcanza para decidir sobre el 128L: un audio corto no dice cómo se comporta el
+reconocedor sobre una frase completa. La medición usa **FLEURS** (`google/fleurs`, config `es_419`,
+español de España, split `validation`), que es el corpus contra el que se reportan los WER por idioma
+de Whisper. Licencia CC BY 4.0.
+
+El corpus se baja con `scripts/fetch-wer-corpus.sh` y vive en el volumen de modelos
+(`~/Services/sonus/models/wer/fleurs-es_419`), no en el repo. El comando `werbench` calcula el WER
+por par y el agregado.
+
+```bash
+# Corpus (una sola vez; necesita pyarrow en un entorno propio, no en el sistema)
+PYTHONPATH=<scratch>/pyarrow-env WER_PYTHON=python3.11 \
+  ./scripts/fetch-wer-corpus.sh --split validation --force
+
+# Medición: los dos caminos de ASR con la misma métrica y el mismo corpus
+werbench run ~/Services/sonus/models/wer/fleurs-es_419 \
+  --backend both --stream-url http://127.0.0.1:19100 --auris-url http://127.0.0.1:19101 \
+  --json wer-fleurs-es_419-validation.json
+```
+
+Los dos backends se midieron sobre **los mismos 40 pares**, con los dos daemons levantados a la vez
+y la misma métrica:
+
+| Backend | Modelo | WER micro | Errores | Palabras ref. | Macro-WER | Pares | Fallos |
+|---|---|---|---|---|---|---|---|
+| `streamd` | `kroko-es-64l` (streaming, Kroko ES 64L) | **6.81 %** | 65 (51 sub, 7 del, 7 ins) | 955 | 6.90 % | 40 | 0 |
+| `aurisd` | `whisper-small-onnx` (offline, Whisper small) | **6.81 %** | 65 (55 sub, 5 del, 5 ins) | 955 | 6.94 % | 40 | 0 |
+
+El **WER micro** (errores sobre palabras de referencia) es el número de referencia: es la definición
+estándar y el comparable con las cifras publicadas de FLEURS. El macro-WER (promedio de las tasas
+por par) se reporta aparte porque muestra la dispersión.
+
+**Los dos dan el mismo WER micro pero no son la misma transcripción.** El desglose difiere (51/7/7
+contra 55/5/5) y la mediana por par también (4.6 % contra 5.6 %): Kroko se equivoca más por
+sustitución, Whisper small por borrado. Es la misma calidad con un perfil de error distinto.
+
+Dispersión sobre los 40 pares: 12 pares (30 %) sin ningún error, 1 par con WER > 25 % y ninguno por
+encima del 50 %.
+
+**Alcance de la comparación.** Los dos backends transcriben el mismo corpus con la misma métrica, pero
+no son equivalentes en hardware ni en latencia:
+
+- El 64L es streaming: procesa el audio mientras llega, con Silero VAD del lado del servidor. El WER
+  medido incluye ese filtrado.
+- `whisper-small-onnx` es offline: recibe el WAV completo. `whisper-turbo-onnx` (1600 MB) **no** se
+  usó: no entra en la RAM de esta máquina con otro trabajo en curso. Los números de esta tabla son del
+  modelo small, no del turbo.
+- La comparación es de calidad de transcripción, no de velocidad: `werbench` no mide latencia ni RTF.
+- El corpus completo son 408 pares. La medición de esta tabla cubre 40: es la línea de base
+  comparable entre los dos backends, no el WER final sobre el corpus entero. Para la cifra completa
+  hay que correr `werbench` sin `--limit`.
+
+**Sobre el 128L.** Con el 64L medido, el 128L sigue sin poder evaluarse: su layout de chunk (`T=269`)
+es incompatible con el runtime Go actual, así que no produce texto con el que calcular un WER. Medir
+el 64L no habilita el 128L; sólo da la línea de base contra la cual comparar cuando el runtime pueda
+cargarlo. **El default no cambia.**
 
 ## Referencias
 

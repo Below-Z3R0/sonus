@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/Below-Z3R0/sonus/internal/jobs"
+	"github.com/Below-Z3R0/sonus/internal/obs"
 )
 
 // RegisterJobs exposes the shared job registry and a polling SSE stream.
 func RegisterJobs(mux *http.ServeMux, mgr *jobs.Manager) {
+	obs.SetQueueSource(mgr)
 	mux.HandleFunc("/v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "GET required", http.StatusMethodNotAllowed)
